@@ -1,9 +1,13 @@
 FPS ?= 80
 
-.PHONY: build run-minimal run-uncapped clean install-app
+.PHONY: build test run-minimal run-uncapped clean install-app
 
 build:
 	./scripts/build.sh
+
+test:
+	./tests/test_universal_dylib.sh
+	./tests/test_installer_architecture.sh
 
 # Install the self-contained menu-bar app to /Applications and register it so the game
 # wrapper can launch it by bundle id (com.framelimiter.menu).

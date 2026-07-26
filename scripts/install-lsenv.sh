@@ -160,8 +160,22 @@ case "$MODE" in
       MOVED_REAL=1
     fi
 
+    # Match the real game's supported CPU slices. In particular, Intel-only Metal games
+    # must launch through an x86_64 wrapper under Rosetta so the whole handoff stays in
+    # the architecture that the bundle declares and the universal limiter can inject.
+    WRAPPER_ARCH_FLAGS=()
+    for arch in $(lipo -archs "$REAL_PATH"); do
+      case "$arch" in
+        arm64|x86_64) WRAPPER_ARCH_FLAGS+=(-arch "$arch") ;;
+      esac
+    done
+    [ "${#WRAPPER_ARCH_FLAGS[@]}" -gt 0 ] || {
+      echo "ERROR: unsupported executable architecture: $(lipo -archs "$REAL_PATH" 2>/dev/null || echo unknown)"
+      exit 1
+    }
+
     # Compile the wrapper into the executable slot, baking in the stable dylib path.
-    clang -O2 -Wall -arch "$(uname -m)" \
+    clang -O2 -Wall "${WRAPPER_ARCH_FLAGS[@]}" \
       -DDYLIB_PATH="\"$STABLE_DYLIB\"" \
       -DDEFAULT_FPS="\"$FPS\"" \
       -o "$EXE_PATH" "$WRAPPER_SRC"

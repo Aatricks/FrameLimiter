@@ -3,27 +3,26 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ARCH="$(uname -m)"   # arm64 on Apple Silicon
+NATIVE_ARCH="$(uname -m)"   # arm64 on Apple Silicon
 mkdir -p build
 
-clang -dynamiclib -arch "$ARCH" -O2 -Wall -Wextra \
+clang -dynamiclib -arch arm64 -arch x86_64 -O2 -Wall -Wextra \
     -o build/frame_limiter.dylib src/frame_limiter.m \
     -framework Foundation -framework QuartzCore -framework AppKit
 
 # Mandatory on Apple Silicon: all loaded code must carry a valid signature.
 codesign --force --sign - build/frame_limiter.dylib
 
-clang -arch "$ARCH" -O2 -Wall -fobjc-arc \
+clang -arch "$NATIVE_ARCH" -O2 -Wall -fobjc-arc \
     -o build/minimal_metal_app minimal_metal_app/main.m \
     -framework Cocoa -framework QuartzCore -framework Metal
 codesign --force --sign - build/minimal_metal_app
 
 APPDIR="build/FrameLimiter.app"
-ARCH="${ARCH:-$(uname -m)}"
 
 mkdir -p "$APPDIR/Contents/MacOS"
 
-clang -arch "$ARCH" -O2 -Wall -fobjc-arc -o "$APPDIR/Contents/MacOS/FrameLimiter" src/FrameLimiterMenu.m -framework Cocoa
+clang -arch "$NATIVE_ARCH" -O2 -Wall -fobjc-arc -o "$APPDIR/Contents/MacOS/FrameLimiter" src/FrameLimiterMenu.m -framework Cocoa
 
 cat <<EOF > "$APPDIR/Contents/Info.plist"
 <?xml version="1.0" encoding="UTF-8"?>

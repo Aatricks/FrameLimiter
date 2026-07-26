@@ -78,6 +78,16 @@ Inspecting the primary test target (a native arm64 Metal game) showed none of th
 
 So injection works by replacing the executable with a compiled C wrapper and copying the original game's entitlements, ensuring **Game Mode** and fullscreen compositor bypass optimizations remain active. The rest of the bundle is largely untouched. However, game updates *can* revert this by overwriting the wrapper executable, so the install script must be re-run after a game update. The install script automatically detects this and avoids clobbering the real binary. `scripts/check-target.sh` reproduces the hardened runtime check for any target and prints a verdict.
 
+### Rosetta games
+
+Some Metal games still ship only an `x86_64` executable and therefore run through
+Rosetta on Apple Silicon. Rosetta cannot mix `arm64` and `x86_64` code in one process,
+so an arm64-only injected dylib either prevents launch or is not loaded. FrameLimiter's
+dylib contains both slices, and the installer compiles the launcher with the same
+supported slices as the original game executable. Environment propagation still lets
+a launcher hand off to a child rendering process; each compatible child can load the
+same universal dylib.
+
 ## Risks and mitigations
 
 | Risk | Mitigation |

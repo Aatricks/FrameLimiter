@@ -1,6 +1,6 @@
 # FrameLimiter
 
-A frame rate limiter for native Metal games on macOS (Apple Silicon). It injects as a dynamic library (`DYLD_INSERT_LIBRARIES`) to cap a game's frame rate to a configurable, live-tunable target, independent of VSync.
+A frame rate limiter for native macOS Metal games on Apple Silicon, including Intel-only games running through Rosetta. It injects as a dynamic library (`DYLD_INSERT_LIBRARIES`) to cap a game's frame rate to a configurable, live-tunable target, independent of VSync.
 
 This is intended for fanless Apple Silicon laptops, where rendering frames beyond the display's refresh rate (or what the game needs) wastes battery and generates heat.
 
@@ -24,7 +24,7 @@ make build
 ```
 
 This compiles:
-- `build/frame_limiter.dylib` (ad-hoc signed for Apple Silicon compatibility)
+- `build/frame_limiter.dylib` (universal `arm64` + `x86_64`, ad-hoc signed)
 - `build/minimal_metal_app` (a test harness)
 - `build/FrameLimiter.app` (menu-bar agent)
 
@@ -165,6 +165,7 @@ If it has a hardened runtime, you can re-sign it locally with validation disable
 
 ## Compatibility
 
+- **CPU architecture**: Supports native Apple Silicon games and Intel-only `x86_64` games through Rosetta. The installer builds its launcher with the same architecture slices as the real game executable.
 - **Anti-Cheat**: Do not use on games with active anti-cheat (Easy Anti-Cheat, BattlEye, VAC). Dylib injection and re-signing will trigger bans.
 - **Translation Layers**: Does not support games running via Wine, CrossOver, Whisky, or GPTK.
 - **Metal Only**: Requires the game to render via `CAMetalLayer`. OpenGL games are not supported.
@@ -174,6 +175,9 @@ If it has a hardened runtime, you can re-sign it locally with validation disable
 Verify the limiter using the minimal test app:
 
 ```bash
+# Architecture/install regression suite
+make test
+
 # Headless test capped at 30 fps
 make run-minimal FPS=30
 
