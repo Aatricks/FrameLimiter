@@ -396,12 +396,25 @@
     
     sender.title = isInstalled ? @"Uninstalling…" : @"Installing…";
     sender.enabled = NO;
-    
+
+    [self runInstaller:args forApp:appPath resign:NO];
+}
+
+// Run install-lsenv.sh off the main queue. Exit code 3 is its "needs consent" refusal: the
+// game is signed with the hardened runtime, so macOS strips DYLD_INSERT_LIBRARIES at launch
+// and injection can only work if we re-sign the game binary ad-hoc. That replaces the
+// developer's signature, so ask first and only then re-run with FRAMELIMITER_RESIGN=1.
+- (void)runInstaller:(NSArray *)args forApp:(NSString *)appPath resign:(BOOL)resign {
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         NSTask *task = [[NSTask alloc] init];
         task.launchPath = @"/bin/bash";
         task.arguments = args;
-        
+        if (resign) {
+            NSMutableDictionary *env = [[[NSProcessInfo processInfo] environment] mutableCopy];
+            env[@"FRAMELIMITER_RESIGN"] = @"1";
+            task.environment = env;
+        }
+
         NSPipe *pipe = [NSPipe pipe];
         task.standardOutput = pipe;
         task.standardError = pipe;
@@ -431,7 +444,25 @@
         
         dispatch_async(dispatch_get_main_queue(), ^{
             [self rebuildGamesMenu];
-            if (status != 0) {
+            if (status == 3 && !resign) {
+                [NSApp activateIgnoringOtherApps:YES];
+                NSAlert *alert = [[NSAlert alloc] init];
+                alert.messageText = [NSString stringWithFormat:@"Re-sign “%@” to inject?",
+                                     [self displayNameForApp:appPath]];
+                alert.informativeText =
+                    @"This game is signed with the hardened runtime, so macOS strips the frame "
+                    @"limiter at launch — it would run uncapped with nothing detected.\n\n"
+                    @"FrameLimiter can re-sign the game's own binary ad-hoc so the injection is "
+                    @"allowed. That replaces the developer's signature, and removing the limiter "
+                    @"later does not bring it back — only verifying or repairing the game files "
+                    @"in Steam or Battle.net does.\n\n"
+                    @"Don't do this for a multiplayer game with anti-cheat unless you accept the risk.";
+                [alert addButtonWithTitle:@"Re-sign and Install"];
+                [alert addButtonWithTitle:@"Cancel"];
+                if ([alert runModal] == NSAlertFirstButtonReturn) {
+                    [self runInstaller:args forApp:appPath resign:YES];
+                }
+            } else if (status != 0) {
                 [NSApp activateIgnoringOtherApps:YES];
                 NSAlert *alert = [[NSAlert alloc] init];
                 alert.messageText = @"Operation failed";

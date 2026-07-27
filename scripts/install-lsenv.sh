@@ -53,6 +53,64 @@ MARKER="FRAMELIMITER_WRAPPER_v1"
 # a real game binary, and its .real (the actual game) got moved/deleted.
 is_wrapper() { grep -aiq 'framelimiter' "$1" 2>/dev/null; }
 
+# dyld purges every DYLD_* variable at exec for a binary signed with the hardened runtime
+# (CS_RUNTIME) unless it carries com.apple.security.cs.allow-dyld-environment-variables,
+# and library validation then rejects our ad-hoc-signed dylib unless
+# com.apple.security.cs.disable-library-validation is also present. Every notarized
+# commercial game is hardened, so without this check the install reports success and the
+# limiter silently never attaches — the game just runs uncapped.
+DYLD_ENV_ENT="com.apple.security.cs.allow-dyld-environment-variables"
+LIBVAL_ENT="com.apple.security.cs.disable-library-validation"
+
+# Note: plain `grep -q` in these pipelines would exit on the first match, SIGPIPE the
+# producer, and — under `set -o pipefail` — report the whole pipeline as failed. Let grep
+# drain its input instead and discard the match.
+has_hardened_runtime() {
+  codesign -d --verbose=2 "$1" 2>&1 | grep -E 'flags=[^ ]*runtime' >/dev/null
+}
+
+# A __RESTRICT segment (or setuid) makes the binary restricted for good: re-signing cannot
+# lift it, so injection is impossible for that executable.
+is_restricted_binary() { otool -l "$1" 2>/dev/null | grep '__RESTRICT' >/dev/null; }
+
+# Dump a binary's entitlements to $2 as a plist, creating an empty dict when it has none.
+dump_entitlements() {
+  codesign -d --entitlements - --xml "$1" > "$2" 2>/dev/null || true
+  [ -s "$2" ] || plutil -create xml1 "$2"
+}
+
+ent_enabled() {   # $1 = entitlements plist, $2 = key
+  [ "$("$PB" -c "Print :$2" "$1" 2>/dev/null)" = "true" ]
+}
+
+# Apple restricts some entitlements to a real Team ID / provisioning profile. An ad-hoc
+# signature cannot claim them, and AMFI does not ignore them — it SIGKILLs the process at
+# launch (a kept `app-sandbox` dies in sandbox init instead). Copying a game's entitlements
+# verbatim onto anything we ad-hoc sign therefore turns "the limiter didn't attach" into
+# "the game won't start", so drop those keys. What they gated (Game Center, keychain
+# sharing, the App Sandbox) stops working; the game itself still launches.
+sanitize_entitlements() {
+  local plist="$1" key
+  for key in $(grep -o '<key>[^<]*</key>' "$plist" 2>/dev/null | sed 's/<[^>]*>//g'); do
+    case "$key" in
+      keychain-access-groups|com.apple.developer.*|com.apple.private.*|com.apple.security.app-sandbox|com.apple.security.temporary-exception.*)
+        "$PB" -c "Delete :$key" "$plist" >/dev/null 2>&1 || true
+        ;;
+    esac
+  done
+}
+
+# Does this binary already honour DYLD injection of our ad-hoc dylib?
+injection_allowed() {
+  has_hardened_runtime "$1" || return 0
+  local ent; ent="$(mktemp -t framelimiter.probe)"
+  dump_entitlements "$1" "$ent"
+  local ok=1
+  ent_enabled "$ent" "$DYLD_ENV_ENT" && ent_enabled "$ent" "$LIBVAL_ENT" && ok=0
+  rm -f "$ent"
+  return "$ok"
+}
+
 # ---- modes that take no app bundle ----
 case "$MODE" in
   cli)
@@ -113,6 +171,42 @@ case "$MODE" in
       exit 1
     fi
 
+    # Whether injection can work at all is a property of the binary we will exec — on a
+    # reinstall that is the stashed original, not the wrapper sitting in the exe slot.
+    if is_wrapper "$EXE_PATH" && [ -f "$REAL_PATH" ]; then
+      INJECT_TARGET="$REAL_PATH"
+    else
+      INJECT_TARGET="$EXE_PATH"
+    fi
+
+    if is_restricted_binary "$INJECT_TARGET"; then
+      echo "refuse: $EXE_NAME is a restricted binary (__RESTRICT segment) — macOS strips"
+      echo "DYLD_INSERT_LIBRARIES from it and re-signing cannot lift that, so the limiter"
+      echo "could never attach. Nothing was changed."
+      exit 1
+    fi
+
+    NEEDS_RESIGN=0
+    injection_allowed "$INJECT_TARGET" || NEEDS_RESIGN=1
+    if [ "$NEEDS_RESIGN" -eq 1 ] && [ "${FRAMELIMITER_RESIGN:-0}" != "1" ]; then
+      echo "refuse: $EXE_NAME is signed with the hardened runtime, so macOS strips"
+      echo "DYLD_INSERT_LIBRARIES at launch — installing as-is would report success while"
+      echo "the game runs uncapped and no limiter is ever detected."
+      echo
+      echo "Injecting requires re-signing the game binary ad-hoc with"
+      echo "  $DYLD_ENV_ENT"
+      echo "  $LIBVAL_ENT"
+      echo "which REPLACES the developer's signature on:"
+      echo "  $INJECT_TARGET"
+      echo "'uninstall' will not undo that — only verifying/repairing the game files in"
+      echo "Steam or Battle.net restores the developer's signature."
+      echo "Do not do this for a multiplayer game with anti-cheat unless you accept the risk."
+      echo
+      echo "To proceed:  FRAMELIMITER_RESIGN=1 $0 install \"$APP\" $FPS"
+      echo "Nothing was changed."
+      exit 3
+    fi
+
     MOVED_REAL=0
     WROTE_WRAPPER=0
     rollback() {
@@ -160,6 +254,25 @@ case "$MODE" in
       MOVED_REAL=1
     fi
 
+    # Consent given for a hardened-runtime game: keep the hardened runtime, but add the two
+    # entitlements dyld and library validation check, so our env vars survive the execv into
+    # the real binary and the ad-hoc-signed dylib is allowed to load. This replaces the
+    # developer's signature on .real; the refusal above is where the user agreed to that.
+    if [ "$NEEDS_RESIGN" -eq 1 ]; then
+      ENT_REAL="$(mktemp -t framelimiter.real.entitlements)"
+      dump_entitlements "$REAL_PATH" "$ENT_REAL"
+      sanitize_entitlements "$ENT_REAL"
+      for key in "$DYLD_ENV_ENT" "$LIBVAL_ENT"; do
+        "$PB" -c "Add :$key bool true" "$ENT_REAL" 2>/dev/null \
+          || "$PB" -c "Set :$key true" "$ENT_REAL"
+      done
+      codesign --force --sign - --options runtime --entitlements "$ENT_REAL" "$REAL_PATH"
+      rm -f "$ENT_REAL"
+      injection_allowed "$REAL_PATH" \
+        || { echo "ERROR: re-signing $EXE_NAME did not enable DYLD injection"; exit 1; }
+      echo "re-signed $EXE_NAME (ad-hoc, +DYLD entitlements) — developer signature replaced"
+    fi
+
     # Match the real game's supported CPU slices. In particular, Intel-only Metal games
     # must launch through an x86_64 wrapper under Rosetta so the whole handoff stays in
     # the architecture that the bundle declares and the universal limiter can inject.
@@ -181,9 +294,12 @@ case "$MODE" in
       -o "$EXE_PATH" "$WRAPPER_SRC"
     WROTE_WRAPPER=1
 
-    # Replicate the real binary's entitlements onto the wrapper, then re-seal the bundle.
+    # Replicate the real binary's entitlements onto the wrapper — minus the ones an ad-hoc
+    # signature cannot carry, which would get the wrapper killed the moment the game is
+    # launched — then re-seal the bundle.
     ENT="$(mktemp -t framelimiter.entitlements)"
     if codesign -d --entitlements - --xml "$REAL_PATH" > "$ENT" 2>/dev/null && [ -s "$ENT" ]; then
+      sanitize_entitlements "$ENT"
       codesign --force --sign - --entitlements "$ENT" "$EXE_PATH"
     else
       codesign --force --sign - "$EXE_PATH"

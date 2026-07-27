@@ -78,6 +78,38 @@ Inspecting the primary test target (a native arm64 Metal game) showed none of th
 
 So injection works by replacing the executable with a compiled C wrapper and copying the original game's entitlements, ensuring **Game Mode** and fullscreen compositor bypass optimizations remain active. The rest of the bundle is largely untouched. However, game updates *can* revert this by overwriting the wrapper executable, so the install script must be re-run after a game update. The install script automatically detects this and avoids clobbering the real binary. `scripts/check-target.sh` reproduces the hardened runtime check for any target and prints a verdict.
 
+### Hardened-runtime games
+
+The table above is the easy case. A notarized game (StarCraft II and most non-Steam
+commercial titles) is signed with `CS_RUNTIME`, and dyld then purges every `DYLD_*`
+variable across the `execv` from the wrapper into the real binary — verified locally:
+an ad-hoc binary signed `--options runtime` sees `getenv("DYLD_INSERT_LIBRARIES") == NULL`,
+and the same binary re-signed with `allow-dyld-environment-variables` +
+`disable-library-validation` loads the dylib normally.
+
+Because the failure is silent — the game launches perfectly and simply runs uncapped —
+the installer treats it as a preflight condition rather than a runtime surprise: it
+inspects the binary that will actually be exec'd (`<exe>.real` on a reinstall), and
+refuses with exit code 3 before touching the bundle unless `FRAMELIMITER_RESIGN=1`
+grants consent. With consent it re-signs `.real` ad-hoc, keeping the hardened runtime but
+adding both entitlements, then verifies the result before continuing. The consent gate
+exists because that re-sign destroys the developer's signature on a file we do not own;
+the menu-bar app maps exit 3 to a confirmation dialog.
+
+`__RESTRICT` is refused outright — no signature change can lift it.
+
+### Entitlements an ad-hoc signature may not claim
+
+Both signing paths — the wrapper, and the re-signed original — inherit the game's
+entitlements, and some of those are fatal to inherit. Apple restricts
+`keychain-access-groups`, `com.apple.developer.*`, `com.apple.private.*` and the App
+Sandbox to a real Team ID or provisioning profile; AMFI does not ignore an unauthorised
+claim, it SIGKILLs the process (verified locally: `rc=137` at launch, `rc=133` for a kept
+`app-sandbox`). Copying them verbatim therefore converts a limiter that fails to attach
+into a game that will not start, so the installer strips exactly those keys and keeps the
+rest. This applies to the wrapper independently of the hardened-runtime work: any game
+with keychain sharing hit it before.
+
 ### Rosetta games
 
 Some Metal games still ship only an `x86_64` executable and therefore run through
@@ -99,4 +131,5 @@ same universal dylib.
 | Timer coalescing under power management | User-interactive QoS + App Nap assertion on the render thread. |
 | Forcing VSync off destabilising engine timing | Only `displaySyncEnabled` is touched; can be left alone via configuration. |
 | Anti-cheat (EAC/BattlEye/VAC) | Single-player only; injection will be flagged in multiplayer. |
-| Hardened/notarised targets | `check-target.sh` detects them; re-sign procedure documented in the README. |
+| Hardened/notarised targets | Install refuses (exit 3) before mutating the bundle; `FRAMELIMITER_RESIGN=1` (or the app's dialog) re-signs `.real` with the two entitlements. |
+| Launcher bundles that start another app | Nothing to inject in the launcher; README documents targeting the rendering bundle (e.g. StarCraft II's inner `SC2.app`). |

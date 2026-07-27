@@ -8,6 +8,7 @@ build:
 test:
 	./tests/test_universal_dylib.sh
 	./tests/test_installer_architecture.sh
+	./tests/test_hardened_runtime.sh
 
 # Install the self-contained menu-bar app to /Applications and register it so the game
 # wrapper can launch it by bundle id (com.framelimiter.menu).

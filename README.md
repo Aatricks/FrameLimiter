@@ -137,37 +137,87 @@ Configure behavior by setting these before launching:
 
 ## Code Signing & Hardened Runtime
 
-If a game runs with a **Hardened Runtime** or enforces **Library Validation**, macOS will ignore `DYLD_INSERT_LIBRARIES`.
+If a game is signed with the **Hardened Runtime**, macOS strips `DYLD_INSERT_LIBRARIES` before
+the game starts, so the limiter can never attach — the game just runs uncapped and nothing is
+detected. Most notarized commercial games (Blizzard, Rockstar, Ubisoft, App Store titles) are
+hardened; most Steam games are not.
 
-Check the game's executable:
+The installer detects this and refuses instead of reporting a success that cannot work:
+
+```
+refuse: Game is signed with the hardened runtime, so macOS strips
+DYLD_INSERT_LIBRARIES at launch — installing as-is would report success while
+the game runs uncapped and no limiter is ever detected.
+```
+
+Injecting anyway requires re-signing the game's own binary ad-hoc with
+`com.apple.security.cs.allow-dyld-environment-variables` and
+`com.apple.security.cs.disable-library-validation`. That **replaces the developer's
+signature**, so it is opt-in:
+
+```bash
+FRAMELIMITER_RESIGN=1 ./scripts/install-lsenv.sh install "/path/to/Game.app" 80
+```
+
+In the menu-bar app, ticking a hardened game raises a confirmation dialog that does the same
+thing. Verifying/repairing the game files in Steam or Battle.net restores the original
+signature. **Do not do this on a multiplayer game with anti-cheat** — see Compatibility below.
+
+To inspect a target without installing:
 ```bash
 ./scripts/check-target.sh "/path/to/Game.app/Contents/MacOS/Game"
 ```
 
-If it has a hardened runtime, you can re-sign it locally with validation disabled:
+A binary with a `__RESTRICT` segment is refused outright: that flag cannot be lifted by
+re-signing, so injection is impossible.
 
-1. Extract current entitlements:
-   ```bash
-   codesign -d --entitlements ents.plist "/path/to/Game.app/Contents/MacOS/Game"
-   ```
-2. Add these keys to `ents.plist`:
-   ```xml
-   <key>com.apple.security.cs.disable-library-validation</key>
-   <true/>
-   <key>com.apple.security.cs.allow-dyld-environment-variables</key>
-   <true/>
-   ```
-3. Re-sign the app:
-   ```bash
-   codesign -f -s - --options runtime --entitlements ents.plist "/path/to/Game.app"
-   xattr -dr com.apple.quarantine "/path/to/Game.app"
-   ```
+**Entitlements that ad-hoc signing cannot carry** (`keychain-access-groups`,
+`com.apple.developer.*`, `com.apple.private.*`, the App Sandbox) are dropped rather than
+copied: AMFI kills a process that claims them without a matching Team ID or provisioning
+profile, so keeping them would stop the game from launching at all. Features they gated —
+Game Center, keychain sharing, sandboxing — stop working.
+
+`uninstall` puts the original binary back in the executable slot, but it cannot restore the
+signature: once re-signed, the binary stays ad-hoc and those entitlements stay gone.
+Verifying/repairing the game files in Steam or Battle.net is what brings the developer's
+signature back.
+
+## Games that launch another app
+
+The limiter is injected into the executable of the bundle you install into. If that
+executable is only a launcher that starts a *different* app bundle, the game itself never
+inherits the injection.
+
+StarCraft II is the common case: `StarCraft II.app` is the version switcher
+(`com.blizzard.starcraft2switcher`), not the game — it starts a separate, per-build app
+bundle that does the rendering, and that child does not inherit the injection.
+
+List every bundle under the game's install folder with its identifier, and install into the
+one that isn't the launcher:
+
+```bash
+find "/Applications/StarCraft II" -maxdepth 4 -name '*.app' \
+  -exec /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' {}/Contents/Info.plist \; -print
+```
+
+To tell whether the limiter attached, launch the game and check:
+
+```bash
+flctl status                 # live target/measured fps while the game runs
+cat ~/.framelimiter.log      # "[framelimiter] loaded target=…" is written on injection
+```
+
+- Log line present, no status → the dylib loaded but nothing rendered through `CAMetalLayer`.
+- Log empty, game ran → the wrapper ran but injection was stripped (hardened runtime).
+- Log empty, nothing at all → the wrapped executable is not the process that renders.
 
 ## Compatibility
 
 - **CPU architecture**: Supports native Apple Silicon games and Intel-only `x86_64` games through Rosetta. The installer builds its launcher with the same architecture slices as the real game executable.
+- **Hardened runtime**: Requires an opt-in ad-hoc re-sign of the game binary (see above). Games with a `__RESTRICT` segment cannot be injected at all.
+- **Launcher bundles**: Install into the app that renders, not a switcher/launcher that starts another bundle (e.g. StarCraft II — see above).
 - **Anti-Cheat**: Do not use on games with active anti-cheat (Easy Anti-Cheat, BattlEye, VAC). Dylib injection and re-signing will trigger bans.
-- **Translation Layers**: Does not support games running via Wine, CrossOver, Whisky, or GPTK.
+- **Translation Layers**: Does not support games running via Wine, CrossOver, Whisky, or GPTK. Those render from translation-layer processes inside the runner's own signed bundle, not from the game's `.app`, so there is nothing here to wrap.
 - **Metal Only**: Requires the game to render via `CAMetalLayer`. OpenGL games are not supported.
 
 ## Testing
