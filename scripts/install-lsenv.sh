@@ -25,18 +25,16 @@ set -euo pipefail
 
 MODE="${1:-}"
 
-# Resolve the wrapper source, dylib, and flctl for BOTH layouts: the repo (this script in
-# scripts/, sources in ../src and ../build) and a self-contained app bundle (this script
-# copied into Contents/Resources/ alongside the same files). flctl sits next to this
-# script in both layouts.
+# Resolve the prebuilt wrapper, dylib, and flctl for BOTH layouts: the repo (this script
+# in scripts/, binaries in ../build) and a self-contained app bundle (this script copied
+# into Contents/Resources/ alongside the same files). flctl sits next to this script in
+# both layouts.
 SELF="$(cd "$(dirname "$0")" && pwd)"
 FLCTL="$SELF/flctl"
-if [ -f "$SELF/../src/wrapper.c" ]; then
-  WRAPPER_SRC="$SELF/../src/wrapper.c"; DYLIB="$SELF/../build/frame_limiter.dylib"
-elif [ -f "$SELF/wrapper.c" ]; then
-  WRAPPER_SRC="$SELF/wrapper.c";        DYLIB="$SELF/frame_limiter.dylib"
+if [ -f "$SELF/fl_wrapper" ]; then
+  WRAPPER_BIN="$SELF/fl_wrapper";          DYLIB="$SELF/frame_limiter.dylib"
 else
-  WRAPPER_SRC="$SELF/../src/wrapper.c"; DYLIB="$SELF/../build/frame_limiter.dylib"
+  WRAPPER_BIN="$SELF/../build/fl_wrapper"; DYLIB="$SELF/../build/frame_limiter.dylib"
 fi
 STABLE_HOME="$HOME/.framelimiter"
 STABLE_DYLIB="$STABLE_HOME/frame_limiter.dylib"
@@ -156,6 +154,7 @@ resign() {
 case "$MODE" in
   install)
     [ -f "$DYLIB" ] || { echo "dylib missing — run 'make build' first: $DYLIB"; exit 1; }
+    [ -f "$WRAPPER_BIN" ] || { echo "wrapper missing — run 'make build' first: $WRAPPER_BIN"; exit 1; }
 
     # Refuse bundles whose executable isn't a Mach-O binary, BEFORE mutating anything.
     # DYLD_INSERT_LIBRARIES only applies to Mach-O executables, and codesign cannot seal a
@@ -276,22 +275,26 @@ case "$MODE" in
     # Match the real game's supported CPU slices. In particular, Intel-only Metal games
     # must launch through an x86_64 wrapper under Rosetta so the whole handoff stays in
     # the architecture that the bundle declares and the universal limiter can inject.
-    WRAPPER_ARCH_FLAGS=()
+    WRAPPER_ARCHS=()
     for arch in $(lipo -archs "$REAL_PATH"); do
       case "$arch" in
-        arm64|x86_64) WRAPPER_ARCH_FLAGS+=(-arch "$arch") ;;
+        arm64|x86_64) WRAPPER_ARCHS+=("$arch") ;;
       esac
     done
-    [ "${#WRAPPER_ARCH_FLAGS[@]}" -gt 0 ] || {
+    [ "${#WRAPPER_ARCHS[@]}" -gt 0 ] || {
       echo "ERROR: unsupported executable architecture: $(lipo -archs "$REAL_PATH" 2>/dev/null || echo unknown)"
       exit 1
     }
 
-    # Compile the wrapper into the executable slot, baking in the stable dylib path.
-    clang -O2 -Wall "${WRAPPER_ARCH_FLAGS[@]}" \
-      -DDYLIB_PATH="\"$STABLE_DYLIB\"" \
-      -DDEFAULT_FPS="\"$FPS\"" \
-      -o "$EXE_PATH" "$WRAPPER_SRC"
+    # Put the prebuilt universal wrapper in the executable slot, thinned to the game's
+    # slices. It finds the dylib under $HOME at launch, so nothing is compiled here.
+    rm -f "$EXE_PATH"
+    if [ "${#WRAPPER_ARCHS[@]}" -eq 1 ]; then
+      lipo "$WRAPPER_BIN" -thin "${WRAPPER_ARCHS[0]}" -output "$EXE_PATH"
+    else
+      cp "$WRAPPER_BIN" "$EXE_PATH"
+    fi
+    chmod 755 "$EXE_PATH"
     WROTE_WRAPPER=1
 
     # Replicate the real binary's entitlements onto the wrapper — minus the ones an ad-hoc

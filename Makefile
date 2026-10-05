@@ -1,6 +1,6 @@
 FPS ?= 80
 
-.PHONY: build test run-minimal run-uncapped clean install-app
+.PHONY: build test run-minimal run-uncapped clean install-app release
 
 build:
 	./scripts/build.sh
@@ -17,6 +17,12 @@ install-app: build
 	cp -R build/FrameLimiter.app /Applications/FrameLimiter.app
 	/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister -f /Applications/FrameLimiter.app
 	@echo "installed: /Applications/FrameLimiter.app"
+
+# Zip the self-contained app for a GitHub release (ditto keeps signatures and symlinks).
+release: build
+	rm -f build/FrameLimiter.zip
+	ditto -c -k --keepParent build/FrameLimiter.app build/FrameLimiter.zip
+	@echo "built: build/FrameLimiter.zip"
 
 run-minimal: build
 	FRAME_LIMIT_LOG=1 ./scripts/run-minimal.sh $(FPS)

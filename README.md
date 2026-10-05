@@ -15,6 +15,20 @@ Unlike simple display presentation delays, delaying `nextDrawable` creates back-
 
 When the game is moved to another Space or alt-tabbed, the limiter drops to `FRAME_LIMIT_BG_FPS` (default 10) and stops suppressing App Nap, then restores the foreground cap when you switch back.
 
+## Download
+
+Get `FrameLimiter.zip` from the [Releases](../../releases) page, unzip it, and move
+`FrameLimiter.app` to `/Applications`. No Xcode tools are needed.
+
+The app is ad-hoc signed, not notarized, so macOS blocks the first launch. Clear the
+download quarantine once:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/FrameLimiter.app
+```
+
+Or open it, then click **Open Anyway** in System Settings → Privacy & Security.
+
 ## Building
 
 To build the library:
@@ -25,8 +39,11 @@ make build
 
 This compiles:
 - `build/frame_limiter.dylib` (universal `arm64` + `x86_64`, ad-hoc signed)
+- `build/fl_wrapper` (universal game launcher wrapper, see below)
 - `build/minimal_metal_app` (a test harness)
 - `build/FrameLimiter.app` (menu-bar agent)
+
+`make release` also zips the app to `build/FrameLimiter.zip` for a GitHub release.
 
 ## Usage
 
@@ -54,7 +71,7 @@ Open FrameLimiter from the menu bar (or Spotlight). Use the **Games** menu to in
 ./scripts/install-lsenv.sh clean                            # remove the dylib + control files
 ```
 
-It swaps the game's executable for a small C wrapper that sets the env vars and execs the real binary (renamed `Executable.real`), copying the game's entitlements so Game Mode and the fullscreen path keep working. (Steam can't pass env vars through launch options, and `%command%` scripts fail — Valve #5548.) The dylib lives at `~/.framelimiter/frame_limiter.dylib` and that path is baked into the wrapper, so moving or rebuilding the repo won't break installed games. `uninstall` reverts one bundle; `clean` removes the shared dylib and control files.
+It swaps the game's executable for a small prebuilt C wrapper (thinned to the game's CPU slices with `lipo`) that sets the env vars and execs the real binary (renamed `Executable.real`), copying the game's entitlements so Game Mode and the fullscreen path keep working. (Steam can't pass env vars through launch options, and `%command%` scripts fail — Valve #5548.) The dylib lives at `~/.framelimiter/frame_limiter.dylib` and the wrapper finds it there at launch, so moving or rebuilding the repo won't break installed games. `uninstall` reverts one bundle; `clean` removes the shared dylib and control files.
 
 ### Standalone (no Steam)
 
@@ -213,7 +230,7 @@ cat ~/.framelimiter.log      # "[framelimiter] loaded target=…" is written on 
 
 ## Compatibility
 
-- **CPU architecture**: Supports native Apple Silicon games and Intel-only `x86_64` games through Rosetta. The installer builds its launcher with the same architecture slices as the real game executable.
+- **CPU architecture**: Supports native Apple Silicon games and Intel-only `x86_64` games through Rosetta. The installer thins its launcher to the same architecture slices as the real game executable.
 - **Hardened runtime**: Requires an opt-in ad-hoc re-sign of the game binary (see above). Games with a `__RESTRICT` segment cannot be injected at all.
 - **Launcher bundles**: Install into the app that renders, not a switcher/launcher that starts another bundle (e.g. StarCraft II — see above).
 - **Anti-Cheat**: Do not use on games with active anti-cheat (Easy Anti-Cheat, BattlEye, VAC). Dylib injection and re-signing will trigger bans.

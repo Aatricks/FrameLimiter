@@ -3,7 +3,13 @@
 #include <unistd.h>
 #include <limits.h>
 #include <string.h>
+#include <pwd.h>
 #include <mach-o/dyld.h>
+
+// Fallback cap when ~/.framelimiter.fps is missing; the dylib polls that file, which wins.
+#ifndef DEFAULT_FPS
+#define DEFAULT_FPS "80"
+#endif
 
 // Detection marker: install-lsenv.sh greps the on-disk executable for this string to
 // tell whether the file is already our wrapper (vs. a real game binary, e.g. after a
@@ -13,22 +19,23 @@ __attribute__((used)) static const char kFLWrapperMarker[] = "FRAMELIMITER_WRAPP
 
 int main(int argc, char *argv[]) {
     (void)argc;
+    // The wrapper ships prebuilt, so the dylib path is resolved at launch rather than
+    // baked in: install-lsenv.sh publishes it to ~/.framelimiter/frame_limiter.dylib.
     const char *home = getenv("HOME");
+    if (!home || !*home) {
+        struct passwd *pw = getpwuid(getuid());
+        home = pw ? pw->pw_dir : "/tmp";
+    }
+    char dylib_path[PATH_MAX];
     char fps_file[PATH_MAX];
     char log_file[PATH_MAX];
     char hud_file[PATH_MAX];
     char bgfps_file[PATH_MAX];
-    if (home) {
-        snprintf(fps_file, sizeof(fps_file), "%s/.framelimiter.fps", home);
-        snprintf(log_file, sizeof(log_file), "%s/.framelimiter.log", home);
-        snprintf(hud_file, sizeof(hud_file), "%s/.framelimiter.hud", home);
-        snprintf(bgfps_file, sizeof(bgfps_file), "%s/.framelimiter.bgfps", home);
-    } else {
-        snprintf(fps_file, sizeof(fps_file), "/tmp/.framelimiter.fps");
-        snprintf(log_file, sizeof(log_file), "/tmp/.framelimiter.log");
-        snprintf(hud_file, sizeof(hud_file), "/tmp/.framelimiter.hud");
-        snprintf(bgfps_file, sizeof(bgfps_file), "/tmp/.framelimiter.bgfps");
-    }
+    snprintf(dylib_path, sizeof(dylib_path), "%s/.framelimiter/frame_limiter.dylib", home);
+    snprintf(fps_file, sizeof(fps_file), "%s/.framelimiter.fps", home);
+    snprintf(log_file, sizeof(log_file), "%s/.framelimiter.log", home);
+    snprintf(hud_file, sizeof(hud_file), "%s/.framelimiter.hud", home);
+    snprintf(bgfps_file, sizeof(bgfps_file), "%s/.framelimiter.bgfps", home);
 
     const char *hud_val = "1";
     FILE *hf = fopen(hud_file, "r");
@@ -73,7 +80,7 @@ int main(int argc, char *argv[]) {
     // (children the game spawns get fresh pids and the dylib stays inert in them).
     setenv("FRAME_LIMIT_OWNER_PID", owner_pid, 1);
 
-    setenv("DYLD_INSERT_LIBRARIES", DYLIB_PATH, 1);
+    setenv("DYLD_INSERT_LIBRARIES", dylib_path, 1);
     setenv("FRAME_LIMIT_FPS", DEFAULT_FPS, 1);
     setenv("FRAME_LIMIT_FILE", fps_file, 1);
     setenv("FRAME_LIMIT_LOGFILE", log_file, 1);

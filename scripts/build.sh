@@ -13,6 +13,11 @@ clang -dynamiclib -arch arm64 -arch x86_64 -O2 -Wall -Wextra \
 # Mandatory on Apple Silicon: all loaded code must carry a valid signature.
 codesign --force --sign - build/frame_limiter.dylib
 
+# Prebuilt universal game wrapper: the installer thins it to the game's slices, so
+# installing needs no compiler (no Xcode Command Line Tools on the user's Mac).
+clang -arch arm64 -arch x86_64 -O2 -Wall -o build/fl_wrapper src/wrapper.c
+codesign --force --sign - build/fl_wrapper
+
 clang -arch "$NATIVE_ARCH" -O2 -Wall -fobjc-arc \
     -o build/minimal_metal_app minimal_metal_app/main.m \
     -framework Cocoa -framework QuartzCore -framework Metal
@@ -48,12 +53,12 @@ cat <<EOF > "$APPDIR/Contents/Info.plist"
 EOF
 
 # Bundle the install machinery so the app is self-contained (works from /Applications).
-# install-lsenv.sh resolves wrapper.c + the dylib relative to itself, and flctl sits
-# alongside it — mirroring the repo's scripts/ layout, so no code change is needed.
+# install-lsenv.sh resolves fl_wrapper + the dylib relative to itself, and flctl sits
+# alongside it.
 mkdir -p "$APPDIR/Contents/Resources"
 cp scripts/install-lsenv.sh  "$APPDIR/Contents/Resources/install-lsenv.sh"
 cp scripts/flctl             "$APPDIR/Contents/Resources/flctl"
-cp src/wrapper.c             "$APPDIR/Contents/Resources/wrapper.c"
+cp build/fl_wrapper          "$APPDIR/Contents/Resources/fl_wrapper"
 cp build/frame_limiter.dylib "$APPDIR/Contents/Resources/frame_limiter.dylib"
 chmod +x "$APPDIR/Contents/Resources/install-lsenv.sh" "$APPDIR/Contents/Resources/flctl"
 
