@@ -6,6 +6,9 @@ cd "$(dirname "$0")/.."
 NATIVE_ARCH="$(uname -m)"   # arm64 on Apple Silicon
 mkdir -p build
 
+# Oldest macOS the binaries run on. Without this, clang targets the build machine's version.
+export MACOSX_DEPLOYMENT_TARGET=12.0
+
 clang -dynamiclib -arch arm64 -arch x86_64 -O2 -Wall -Wextra \
     -o build/frame_limiter.dylib src/frame_limiter.m \
     -framework Foundation -framework QuartzCore -framework AppKit
@@ -48,6 +51,8 @@ cat <<EOF > "$APPDIR/Contents/Info.plist"
     <string>6.0</string>
     <key>CFBundleShortVersionString</key>
     <string>1.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>$MACOSX_DEPLOYMENT_TARGET</string>
 </dict>
 </plist>
 EOF
