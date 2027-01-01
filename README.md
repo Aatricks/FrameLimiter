@@ -18,7 +18,7 @@ When the game is moved to another Space or alt-tabbed, the limiter drops to `FRA
 ## Download
 
 Get `FrameLimiter.zip` from the [Releases](../../releases) page, unzip it, and move
-`FrameLimiter.app` to `/Applications`. No Xcode tools are needed.
+`FrameLimiter.app` to `/Applications`. No Xcode tools are needed. Requires macOS 12 or later.
 
 The app is ad-hoc signed, not notarized, so macOS blocks the first launch. Clear the
 download quarantine once:
