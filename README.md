@@ -6,7 +6,7 @@ This is intended for fanless Apple Silicon laptops, where rendering frames beyon
 
 ## How it works
 
-The limiter hooks `-[CAMetalLayer nextDrawable]` (the core call games use to request framebuffers) and inserts a calculated delay using `mach_wait_until` to pace the render loop. 
+The limiter hooks `-[CAMetalLayer nextDrawable]` (the core call games use to request framebuffers) and inserts a calculated delay using `mach_wait_until` to pace the render loop.
 
 Unlike simple display presentation delays, delaying `nextDrawable` creates back-pressure in the render pipeline. This causes the game engine to stall naturally, lowering GPU utilization and saving power.
 
@@ -71,7 +71,7 @@ Open FrameLimiter from the menu bar (or Spotlight). Use the **Games** menu to in
 ./scripts/install-lsenv.sh clean                            # remove the dylib + control files
 ```
 
-It swaps the game's executable for a small prebuilt C wrapper (thinned to the game's CPU slices with `lipo`) that sets the env vars and execs the real binary (renamed `Executable.real`), copying the game's entitlements so Game Mode and the fullscreen path keep working. (Steam can't pass env vars through launch options, and `%command%` scripts fail — Valve #5548.) The dylib lives at `~/.framelimiter/frame_limiter.dylib` and the wrapper finds it there at launch, so moving or rebuilding the repo won't break installed games. `uninstall` reverts one bundle; `clean` removes the shared dylib and control files.
+It swaps the game's executable for a small prebuilt C wrapper (thinned to the game's CPU slices with `lipo`) that sets the env vars and execs the real binary (renamed `Executable.real`), copying the game's entitlements so Game Mode and the fullscreen path keep working. The dylib lives at `~/.framelimiter/frame_limiter.dylib` and the wrapper finds it there at launch, so moving or rebuilding the repo won't break installed games. `uninstall` reverts one bundle; `clean` removes the shared dylib and control files.
 
 ### Standalone (no Steam)
 
@@ -81,6 +81,16 @@ FRAME_LIMIT_FILE=$HOME/.framelimiter.fps \
 FRAME_LIMIT_FPS=80 \
 "/path/to/Game.app/Contents/MacOS/Game"
 ```
+
+### Standalone (Steam)
+
+Open the game's **Properties** in your Steam Library. Under **General → Launch Options**, paste the following as one line. Replace `/path/to/FrameLimiter/build/frame_limiter.dylib` with the absolute path to your built library, then launch the game from Steam.
+
+```sh
+/bin/sh -c "open --env DYLD_INSERT_LIBRARIES=\"$STEAM_DYLD_INSERT_LIBRARIES:/path/to/FrameLimiter/build/frame_limiter.dylib\" --env FRAME_LIMIT_FILE=\"$HOME/.framelimiter.fps\" --env FRAME_LIMIT_FPS=80 -nW %command%"
+```
+
+Steam expands `%command%` to the game's `.app` bundle. `open --env` sets the variables for the game, and `$STEAM_DYLD_INSERT_LIBRARIES` keeps Steam's own libraries in the list. `-nW` opens a new instance and waits for it to exit. Keep the quoting as shown. [Launch option breakdown in ValveSoftware/steam-for-linux #5548](https://github.com/ValveSoftware/steam-for-linux/issues/5548#issuecomment-5160862808)
 
 ## Runtime tuning
 
